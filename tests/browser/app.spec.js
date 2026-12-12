@@ -110,6 +110,164 @@ async function connectInventory(page, inventory) {
   await selectBroccoli(page);
 }
 
+test("the collapsed map loads no tiles, then shows named markers for the current search", async ({
+  page,
+}) => {
+  const tiles = [];
+  page.on("request", (request) => {
+    if (request.url().startsWith("https://tile.openstreetmap.org/"))
+      tiles.push(request.url());
+  });
+  await connectFixture(page);
+  await page.goto("/");
+  await selectBroccoli(page);
+  await page.locator("#radius").selectOption("5");
+  await expect(page.locator("#selected-products")).toContainText("Broccoli");
+  await expect(page.locator(".leaflet-container")).toHaveCount(0);
+  expect(tiles).toHaveLength(0);
+  await page.locator("#map-disclosure > summary").click();
+  await expect(page.locator(".store-pin")).toHaveCount(3);
+  await expect.poll(() => tiles.length).toBeGreaterThan(0);
+  const marker = page.getByRole("button", {
+    name: "Eksempelbutik · Midtbyen",
+    exact: true,
+  });
+  await marker.press("Enter");
+  await expect(page.locator('[data-store="demo-2"]')).toHaveClass(/active/);
+  await expect(marker).toBeFocused();
+  await expect(marker).toHaveAttribute("aria-pressed", "true");
+  expect(
+    (
+      await new AxeBuilder({ page })
+        .include("#map-disclosure")
+        .withTags(["wcag2a", "wcag2aa"])
+        .analyze()
+    ).violations,
+  ).toEqual([]);
+});
+
+test("long shelf labels and location controls fit a 320px phone in both languages", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  const inventory = demoData();
+  inventory[0].clearances[1].product.description =
+    "GROVHAK. LEVERPOSTEJ BORNHOLMERSLAGTEREN";
+  await connectInventory(page, inventory);
+  for (const language of ["da", "en"]) {
+    await page.locator("#language").selectOption(language);
+    const clipped = await page
+      .locator(".offer-card, .offer-toggle, .offer-toggle h3")
+      .evaluateAll((nodes) =>
+        nodes
+          .filter((node) => node.scrollWidth > node.clientWidth + 1)
+          .map((node) => node.textContent),
+      );
+    expect(clipped).toEqual([]);
+    const search = await page.locator("#search-button").boundingBox();
+    const locate = await page.locator("#locate").boundingBox();
+    expect(Math.abs(search.y - locate.y)).toBeLessThan(3);
+  }
+});
+
+test("a late address response cannot replace a newer query or surface stale choices", async ({
+  page,
+}) => {
+  await connectFixture(page);
+  let release;
+  await page.route("https://photon.komoot.io/**", async (route) => {
+    await new Promise((resolve) => {
+      release = resolve;
+    });
+    await route.fallback();
+  });
+  await page.goto("/");
+  await page.locator("#address").fill("København");
+  await page.locator("#search-button").click();
+  await expect.poll(() => !!release).toBe(true);
+  await page.locator("#language").selectOption("en");
+  await page.locator("#address").fill("Odense");
+  await expect(page.locator("#search-button")).toBeEnabled();
+  const finished = page.waitForEvent("requestfinished", (r) =>
+    r.url().startsWith("https://photon.komoot.io/"),
+  );
+  release();
+  await finished;
+  await expect(page.locator("#addresses")).toBeHidden();
+  await expect(page.locator("#address")).toHaveValue("Odense");
+});
+
+test("a malformed radius lookup preserves the previous location, stock, selection and recipe", async ({
+  page,
+}) => {
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  const inventory = demoData(now);
+  await connectFixture(page);
+  await connectInventory(page, inventory);
+  await page.locator("#generate").click();
+  await expect(page.locator("[data-recipe]")).toBeVisible();
+  await page.clock.fastForward(3000);
+  await page.route(
+    "https://api.sallinggroup.com/**",
+    (route) =>
+      route.fulfill({ json: [{ store: inventory[0].store, clearances: {} }] }),
+    { times: 1 },
+  );
+  await page.locator("#radius").selectOption("5");
+  await expect(page.locator("#message")).toContainText("dataformat");
+  await expect(page.locator("#radius")).toHaveValue("3");
+  await expect(page.locator("#stock-status")).toBeVisible();
+  await expect(page.locator("#origin-label")).toHaveText("Aarhus H");
+  await expect(page.locator(".store-card")).toHaveCount(3);
+  await expect(page.locator("#selected-products")).toContainText("Broccoli");
+  await expect(page.locator("[data-recipe]")).toBeVisible();
+  await page.clock.fastForward(3000);
+  await page.locator("#radius").selectOption("5");
+  await expect(page.locator("#stock-status")).toBeHidden();
+  await expect(page.locator("#radius")).toHaveValue("5");
+  await expect(page.locator("[data-recipe]")).toBeVisible();
+});
+
+test("a manual vegetarian conflict is explained before requesting a recipe", async ({
+  page,
+}) => {
+  await connectFixture(page);
+  await page.goto("/");
+  await page.locator('[data-store="demo-1"]').click();
+  await page
+    .getByRole("button", { name: "Vælg Kyllingebryst · 400 g", exact: true })
+    .click();
+  await page.locator("#vegetarian").check();
+  await expect(page.locator("#generate")).toBeDisabled();
+  await expect(page.locator("#generation-status")).toContainText(
+    "kød eller fisk",
+  );
+  await page.locator("#language").selectOption("en");
+  await expect(page.locator("#generation-status")).toContainText(
+    "meat or fish",
+  );
+  await page.locator("#vegetarian").uncheck();
+  await expect(page.locator("#generate")).toBeEnabled();
+});
+
+test("structured pack quantities reach the shopping total as whole retail units", async ({
+  page,
+}) => {
+  await connectFixture(page, (route, input) => {
+    const result = generated(input);
+    result.ingredients[0].quantity = { amount: 2, unit: "pack" };
+    return route.fulfill({ json: result });
+  });
+  await page.goto("/");
+  await selectBroccoli(page);
+  await page.locator("#generate").click();
+  await expect(page.locator(".recipe-card .cost-total")).toContainText("16,00");
+  await page.locator("[data-recipe]").click();
+  await expect(page.locator(".shopping-list")).toContainText("2 pakker");
+  await expect(page.locator("#cost-p1")).toHaveValue("2");
+});
+
 test("vegetarian inspiration explains an all-meat inventory and lets the user change the preference", async ({
   page,
 }) => {
@@ -222,8 +380,10 @@ test("a recipe response cannot revive an offer that expired while the model was 
   await connectInventory(page, inventory);
   await page.locator("#generate").click();
   await expect.poll(() => Boolean(release)).toBe(true);
-  // The periodic expiry check has not run yet.
   await page.clock.fastForward(31000);
+  await expect(page.locator("#selected-products")).not.toContainText(
+    "Broccoli",
+  );
   release();
   await expect(page.locator("#cancel-generation")).toBeHidden();
   await expect(page.locator(".recipe-card")).toHaveCount(0);
@@ -301,7 +461,7 @@ test("expiry preserves the open checklist and flags only the unavailable recipe 
   await dialog.locator(".shopping-list input").first().check();
   await dialog.locator(".cost-breakdown summary").click();
   await page.locator("#cost-p1").fill("2");
-  await page.clock.fastForward(61000);
+  await page.clock.fastForward(31000);
   await expect(dialog).toBeVisible();
   await expect(page.locator("#cost-p1")).toHaveValue("2");
   await expect(dialog.locator(".cost-total")).toContainText("16,00");
@@ -426,6 +586,10 @@ test("a configuration failure keeps location controls disabled after changing la
   await page.locator("#map-disclosure > summary").click();
   await expect(page.locator("#search-button")).toBeDisabled();
   await expect(page.locator("#locate")).toBeDisabled();
+  await expect(page.locator("#message")).toContainText(
+    "Configuration could not be loaded",
+  );
+  await expect(page.locator("#radius")).toBeDisabled();
   expect(errors).toEqual([]);
 });
 
@@ -534,6 +698,16 @@ test("changing selection or cancelling ignores a pending model result", async ({
   release();
   await expect(page.locator("#generation-status")).toContainText("annulleret");
   await expect(page.locator(".recipe-card")).toHaveCount(0);
+  pending = new Promise((resolve) => {
+    started = resolve;
+  });
+  await page.locator("#generate").click();
+  await pending;
+  await page.locator(".pantry-details summary").click();
+  await page.locator("#extra-pantry").fill("ris");
+  await expect(page.locator("#cancel-generation")).toBeHidden();
+  release();
+  await expect(page.locator(".recipe-card")).toHaveCount(0);
 });
 test("invalid model output and inference errors never fall back to fixed recipes", async ({
   page,
@@ -570,6 +744,10 @@ test("address results work; demo stores are never invented near another city", a
 }) => {
   await page.goto("/");
   await page.locator("#address").fill("København H");
+  await page.locator("#search-button").click();
+  await page.locator('[data-address="0"]').press("Escape");
+  await expect(page.locator("#addresses")).toBeHidden();
+  await expect(page.locator("#address")).toBeFocused();
   await page.locator("#search-button").click();
   await page.locator('[data-address="0"]').click();
   await expect(page.locator(".store-card")).toHaveCount(0);
@@ -673,6 +851,7 @@ test("configured live flow consumes one nearby request, filters expired offers a
   expect(calls).toBe(1);
 });
 test("live authentication error remains an error", async ({ page }) => {
+  await page.clock.install();
   await page.route("**/config.json", (r) =>
     r.fulfill({
       json: {
@@ -694,6 +873,14 @@ test("live authentication error remains an error", async ({ page }) => {
   );
   await expect(page.locator(".store-card")).toHaveCount(0);
   await expect(page.locator("#demo-notice")).not.toBeVisible();
+  await page.route("https://api.sallinggroup.com/**", (r) =>
+    r.fulfill({ json: [] }),
+  );
+  await page.clock.fastForward(3000);
+  await page.locator("#refresh").click();
+  await expect(page.locator("#message")).toContainText(
+    "ingen deltagende butikker",
+  );
 });
 
 test("main view and dialogs pass automated WCAG A/AA checks", async ({
@@ -931,6 +1118,7 @@ test("AI chooses products from the store; choosing a suggestion requests its ful
   expect(recipeRequests[0].products).toHaveLength(2);
   expect(recipeRequests[0].idea.title).toBe("Cremet grøntsagspasta");
   await page.keyboard.press("Escape");
+  await expect(page.locator('[data-idea="0"]')).toBeFocused();
   await page.locator("#generate").click();
   await expect(page.locator(".idea-card")).toHaveCount(3);
   expect(ideaRequests[1].variant).toBe(1);
@@ -1276,6 +1464,7 @@ test("discounted shopping total buys enough packs, excludes extras, updates with
     "75,00",
   );
   await expect(page.locator(".recipe-card .cost-total")).toContainText("75,00");
+  await page.locator(".shopping-list input").first().check();
   await expect(page.locator(".cost-line-note")).toContainText(
     "Antal angivet af dig",
   );
@@ -1289,7 +1478,9 @@ test("discounted shopping total buys enough packs, excludes extras, updates with
     "Nedsatte varer i alt: 75,00",
   );
   await page.keyboard.press("Escape");
+  await expect(page.locator("[data-recipe]")).toBeFocused();
   await page.locator("[data-recipe]").click();
+  await expect(page.locator(".shopping-list input").first()).toBeChecked();
   await expect(page.locator("#cost-p1")).toHaveValue("3");
   await page.locator(".cost-breakdown > summary").click();
   await page.locator("#cost-p1").fill("");

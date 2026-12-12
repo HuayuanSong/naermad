@@ -14,6 +14,9 @@ test("rejects stale, future, sold-out, malformed or non-discounted offers", () =
   assert.ok(normalizeOffer(offer(), "s", 0, now));
   for (const change of [
     { stock: 0 },
+    { stock: "0" },
+    { stock: NaN },
+    { startTime: 0 },
     { stock: -1 },
     { endTime: new Date(now).toISOString() },
     { startTime: new Date(now + 1000).toISOString() },
@@ -75,6 +78,15 @@ test("coordinates use longitude first; actual search radius, country, brands and
     0,
   );
   assert.throws(() => normalizeStores({ error: "x" }, DEMO_ORIGIN, 3, now));
+  assert.throws(
+    () => normalizeStores([{ error: "x" }], DEMO_ORIGIN, 3, now),
+    /dataformat/,
+  );
+  assert.throws(
+    () => normalizeStores([{ ...raw[0], clearances: {} }], DEMO_ORIGIN, 3, now),
+    /dataformat/,
+  );
+  assert.deepEqual(normalizeStores([], DEMO_ORIGIN, 3, now), []);
   assert.ok(
     Math.abs(distanceKm({ lat: 0, lon: 0 }, { lat: 0, lon: 1 }) - 111.195) <
       0.01,

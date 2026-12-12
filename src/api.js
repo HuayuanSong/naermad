@@ -6,12 +6,19 @@ export class ApiError extends Error {
     this.retryAfter = retryAfter;
   }
 }
-export function parseRetryAfter(value, now = Date.now()) {
-  if (!value) return 0;
-  const seconds = Number(value);
-  return Number.isFinite(seconds)
-    ? Math.max(0, seconds * 1000)
-    : Math.max(0, Date.parse(value) - now) || 0;
+export function parseRetryAfter(value, now = Date.now(), fallback = 0) {
+  const text = value?.trim();
+  if (!text) return fallback;
+  if (/^\d+$/.test(text)) {
+    const ms = Number(text) * 1000;
+    return Number.isSafeInteger(ms) &&
+      Number.isFinite(new Date(now + ms).getTime())
+      ? ms
+      : fallback;
+  }
+  // Date.parse also accepts strings like "-1" as calendar dates.
+  const date = /^[a-z]/i.test(text) ? Date.parse(text) : NaN;
+  return Number.isFinite(date) ? Math.max(0, date - now) : fallback;
 }
 
 export function createApi(
@@ -24,9 +31,31 @@ export function createApi(
   let nextSallingRequest = 0,
     nextSearch = 0;
   const put = (cache, key, value) => {
+    cache.delete(key);
     if (cache.size >= 50) cache.delete(cache.keys().next().value);
     cache.set(key, value);
   };
+  function readCachedStock(cached, origin, radius) {
+    // Keep the search's store list and expiry. Overlapping searches can have
+    // newer prices or sold-out lots for some of the very same stores.
+    // put() keeps snapshots in fetch order so the latest matching row wins.
+    const latest = new Map();
+    for (const snapshot of storeCache.values()) {
+      if (snapshot.fetchedAt <= cached.fetchedAt) continue;
+      for (const row of snapshot.raw)
+        latest.set(String(row.store.id), {
+          row,
+          fetchedAt: snapshot.fetchedAt,
+        });
+    }
+    const raw = cached.raw.map(
+      (row) => latest.get(String(row.store.id))?.row ?? row,
+    );
+    const stores = normalizeStores(raw, origin, radius, now());
+    for (const store of stores)
+      store.fetchedAt = latest.get(store.id)?.fetchedAt ?? cached.fetchedAt;
+    return { ...cached, raw, stores, cached: true };
+  }
   async function fetchResponse(url, options) {
     try {
       return await fetcher(url, {
@@ -114,13 +143,8 @@ export function createApi(
         throw new ApiError("Ugyldig position eller søgeradius.");
       const key = `${origin.lat.toFixed(5)},${origin.lon.toFixed(5)}:${radius}`;
       const cached = storeCache.get(key);
-      if (cached && now() - cached.fetchedAt < 5 * 60000) {
-        return {
-          ...cached,
-          stores: normalizeStores(cached.raw, origin, radius, now()),
-          cached: true,
-        };
-      }
+      if (cached && now() - cached.fetchedAt < 5 * 60000)
+        return readCachedStock(cached, origin, radius);
       if (inflight.has(key)) return inflight.get(key);
       if (now() < nextSallingRequest) {
         const seconds = Math.ceil((nextSallingRequest - now()) / 1000);
@@ -170,15 +194,10 @@ export function createApi(
         } catch {
           throw new ApiError("Salling returnerede et ukendt svar.");
         }
-        const result = {
-          raw,
-          stores: normalizeStores(raw, origin, radius, now()),
-          fetchedAt: now(),
-          capped: raw.length >= 20,
-          cached: false,
-        };
-        put(storeCache, key, result);
-        return result;
+        const stores = normalizeStores(raw, origin, radius, now());
+        const snapshot = { raw, fetchedAt: now(), capped: raw.length >= 20 };
+        put(storeCache, key, snapshot);
+        return { ...snapshot, stores, cached: false };
       })();
       inflight.set(key, pending);
       try {

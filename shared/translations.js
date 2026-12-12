@@ -1,13 +1,17 @@
 // Danish is the default and the source key. Values are trusted application copy;
 // store names, product labels and model output never pass through a DOM translator.
 export const english = {
+  "Kortet kunne ikke indlæses. Vælg en butik på listen.":
+    "The map could not load. Choose a store from the list.",
+  "En valgt vare ser ud til at indeholde kød eller fisk. Fjern varen eller slå Vegetarisk fra.":
+    "A selected product appears to contain meat or fish. Remove it or turn off Vegetarian.",
   "Ingen egnede varer til vegetariske forslag. Prøv en anden butik.":
     "No suitable products are available for vegetarian suggestions. Try another store.",
   "Opskriften indeholdt kød eller fisk. Prøv en ny vegetarisk opskrift.":
     "The recipe included meat or fish. Try generating another vegetarian recipe.",
   "Du kan prøve igen {time}.": "You can try again at {time}.",
-  "Lageret kunne ikke opdateres. Viser oplysninger hentet {time}.":
-    "Stock could not be refreshed. Showing the inventory retrieved at {time}.",
+  "Lageret kunne ikke opdateres. Viser oplysninger hentet {time} for {place}.":
+    "Stock could not be refreshed. Showing the inventory retrieved at {time} for {place}.",
   "Den valgte butik er ikke med i det seneste svar. Din opskrift er stadig tilgængelig.":
     "The selected store is missing from the latest inventory. You can still use your recipe.",
   "Tilbuddet er ikke længere tilgængeligt.":

@@ -7,6 +7,7 @@ import {
 } from "../generation/contract.js";
 import {
   NO_VEGETARIAN_OFFERS,
+  VEGETARIAN_CONFLICT,
   vegetarianConflict,
 } from "../generation/ingredients.js";
 import { ApiError, parseRetryAfter } from "./api.js";
@@ -22,6 +23,8 @@ export function generationInput(offers, selected, settings) {
   );
   if (!products.length || products.length > MAX_PRODUCTS)
     throw new Error(`Vælg 1–${MAX_PRODUCTS} varer, du vil bruge sammen.`);
+  if (settings.vegetarian && products.some(vegetarianConflict))
+    throw new Error(VEGETARIAN_CONFLICT);
   const language = settings.language || "da";
   const pantry = settings.pantry
     ? language === "en"
@@ -134,6 +137,15 @@ export function ideasEndpoint(recipeEndpoint) {
     throw new Error("Forslagsmodellen er ikke tilsluttet.");
   return url.href;
 }
+function checkCancellation(error, signal) {
+  // A timeout while consuming the response body can surface as an AbortError.
+  const reason = signal?.aborted ? signal.reason : error;
+  if (reason?.name === "TimeoutError")
+    throw new Error("Modellen svarede ikke i tide. Prøv igen om lidt.", {
+      cause: reason,
+    });
+  if (reason?.name === "AbortError") throw reason;
+}
 export async function requestRecipe(endpoint, input, signal) {
   if (!endpoint)
     throw new Error(
@@ -151,11 +163,7 @@ export async function requestRecipe(endpoint, input, signal) {
       signal,
     });
   } catch (e) {
-    if (e.name === "AbortError") throw e;
-    if (e.name === "TimeoutError")
-      throw new Error("Modellen svarede ikke i tide. Prøv igen om lidt.", {
-        cause: e,
-      });
+    checkCancellation(e, signal);
     throw new Error(
       "Forbindelsen til opskriftsmodellen fejlede. Prøv igen om lidt.",
       { cause: e },
@@ -164,9 +172,11 @@ export async function requestRecipe(endpoint, input, signal) {
   let data;
   try {
     data = await response.json();
-  } catch {
-    if (response.ok)
+  } catch (error) {
+    if (response.ok) {
+      checkCancellation(error, signal);
       throw new Error("Opskriftsmodellen returnerede et ukendt svar.");
+    }
   }
   if (!response.ok) {
     const retryAfter = response.headers.get("Retry-After");
@@ -175,9 +185,11 @@ export async function requestRecipe(endpoint, input, signal) {
         ? data.error
         : "Opskriften kunne ikke laves. Prøv igen senere.",
       response.status,
-      response.status === 429 && retryAfter === null
-        ? 60000
-        : parseRetryAfter(retryAfter),
+      parseRetryAfter(
+        retryAfter,
+        Date.now(),
+        response.status === 429 ? 60000 : 0,
+      ),
     );
   }
   return data;

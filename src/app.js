@@ -4,7 +4,6 @@ import "@fontsource/dm-sans/latin-600.css";
 import "@fontsource/dm-sans/latin-700.css";
 import "leaflet/dist/leaflet.css";
 import "./style.css";
-import L from "leaflet";
 import { escapeHtml } from "./html.js";
 import { recipeCost } from "./costs.js";
 import {
@@ -46,6 +45,10 @@ import {
 } from "./generation.js";
 import { validateIdeas } from "../generation/ideas.js";
 import { validateRecipe } from "../generation/contract.js";
+import {
+  VEGETARIAN_CONFLICT,
+  vegetarianConflict,
+} from "../generation/ingredients.js";
 
 const $ = (selector) => document.querySelector(selector);
 const paths = {
@@ -72,6 +75,7 @@ const state = {
   config: null,
   api: null,
   demo: true,
+  demoInventory: null,
   origin: null,
   stores: [],
   store: null,
@@ -96,6 +100,7 @@ const state = {
   expanded: false,
   fetchId: 0,
   searchId: 0,
+  findingPlace: false,
   fetchedAt: null,
   stockRefreshFailed: false,
   retryAt: 0,
@@ -104,7 +109,15 @@ const state = {
   capped: false,
   busy: false,
 };
-let map, markers, originMarker, dialogRecipe, generationController, retryTimer;
+let L,
+  map,
+  markers,
+  originMarker,
+  dialogRecipe,
+  generationController,
+  retryTimer,
+  expiryTimer;
+let recipeOpener;
 
 $("#app").innerHTML = `
   <header class="site-header wrap">
@@ -129,10 +142,12 @@ $("#app").innerHTML = `
   </main>
   <footer class="wrap site-footer"><span class="footer-brand">nærmad.</span><p>Et uafhængigt projekt. Data fra <a href="https://developer.sallinggroup.dev/apireference/food-waste" target="_blank" rel="noreferrer">Salling Group</a> · Kort og adresser © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a></p><a href="https://github.com/HuayuanSong/naermad" target="_blank" rel="noreferrer">GitHub ↗</a></footer>
   <dialog id="recipe-dialog" class="recipe-dialog" aria-labelledby="recipe-dialog-title"><button class="dialog-close" aria-label="Luk opskrift">${icon("close")}</button><div id="recipe-detail"></div></dialog>
-  <dialog id="about-dialog" class="about-dialog" aria-labelledby="about-title"><button class="dialog-close" aria-label="Luk information">${icon("close")}</button><div class="eyebrow">OM PROJEKTET</div><h2 id="about-title">Gør et godt fund<br>til et godt måltid.</h2><p>Nærmad lader en sprogmodel skrive en ny dansk opskrift med datovarer fra en butik. Vælg selv ingredienser, eller brug “Lad AI vælge” til at få op til tre retter foreslået fra butikkens udvalg. En fuld opskrift skrives først, når du vælger en ret. Der bruges ikke et fast opskriftskatalog.</p><h3>Hvilke tilbud?</h3><p>Sallings Anti Food Waste API viser varer sat ned på grund af kort holdbarhed i deltagende Netto, føtex og Bilka. Det er ikke de almindelige tilbudsaviser. Lagerstatus er vejledende, og varer kan være solgt, når du kommer frem.</p><h3>Opskrifter og ingredienser</h3><p>Tryk på “Lav en opskrift” for at sende de valgte varenavne og eventuelle varekategorier, portionsantal, tidsramme og basisvarer til en sprogmodel. Vi kontrollerer svarformatet og at alle valgte varer er refereret. Det kontrollerer ikke smag eller tilberedningens korrekthed. AI-opskrifter er ikke køkkentestede. Tjek produktets ingredienser, allergener og holdbarhed på emballagen.</p><h3>Data og privatliv</h3><p>En adressesøgning sendes til Photons offentlige søgetjeneste. I live-tilstand sendes den valgte position til Salling. Kortvisninger hentes fra OpenStreetMap. Ved AI-forslag sendes op til 60 forskellige varenavne og deres eventuelle varekategorier fra butikken; ved opskriftsgenerering sendes kun varerne til den valgte ret og dine madvalg til modeltjenesten, ikke din adresse eller position. Appen har ingen analyseværktøjer og gemmer ikke din adresse på en server; søgninger caches kun i hukommelsen, mens siden er åben.</p><p>Geokodning og kort er fælles tjenester uden garanteret oppetid. Salling dokumenterer aktuelt 100 madspildsforespørgsler pr. dag. Vi cacher søgninger i fem minutter og opdaterer kun ved dit valg.</p><p>Dit sprogvalg gemmes kun i denne browser.</p><div class="about-links"><a href="https://developer.sallinggroup.dev/apireference/food-waste" target="_blank" rel="noreferrer">Sallings API ↗</a><a href="https://github.com/HuayuanSong/naermad#connect-salling" target="_blank" rel="noreferrer">Tilslut live data ↗</a><a href="https://github.com/komoot/photon" target="_blank" rel="noreferrer">Photon ↗</a></div></dialog>
+  <dialog id="about-dialog" class="about-dialog" aria-labelledby="about-title"><button class="dialog-close" aria-label="Luk information">${icon("close")}</button><div class="eyebrow">OM PROJEKTET</div><h2 id="about-title">Gør et godt fund<br>til et godt måltid.</h2><p>Nærmad lader en sprogmodel skrive en ny dansk opskrift med datovarer fra en butik. Vælg selv ingredienser, eller brug “Lad AI vælge” til at få op til tre retter foreslået fra butikkens udvalg. En fuld opskrift skrives først, når du vælger en ret. Der bruges ikke et fast opskriftskatalog.</p><h3>Hvilke tilbud?</h3><p>Sallings Anti Food Waste API viser varer sat ned på grund af kort holdbarhed i deltagende Netto, føtex og Bilka. Det er ikke de almindelige tilbudsaviser. Lagerstatus er vejledende, og varer kan være solgt, når du kommer frem.</p><h3>Opskrifter og ingredienser</h3><p>Tryk på “Lav en opskrift” for at sende de valgte varenavne og eventuelle varekategorier, portionsantal, tidsramme og basisvarer til en sprogmodel. Vi kontrollerer svarformatet og at alle valgte varer er refereret. Det kontrollerer ikke smag eller tilberedningens korrekthed. AI-opskrifter er ikke køkkentestede. Tjek produktets ingredienser, allergener og holdbarhed på emballagen.</p><h3>Data og privatliv</h3><p>En adressesøgning sendes til Photons offentlige søgetjeneste. I live-tilstand sendes den valgte position til Salling. Kortvisninger hentes fra OpenStreetMap. Ved AI-forslag sendes op til 60 forskellige varenavne og deres eventuelle varekategorier fra butikken; ved opskriftsgenerering sendes kun varerne til den valgte ret og dine madvalg til modeltjenesten, ikke din adresse eller position. Appen har ingen analyseværktøjer og gemmer ikke din adresse på en server; søgninger caches kun i hukommelsen, mens siden er åben.</p><p>Geokodning og kort er fælles tjenester uden garanteret oppetid. Salling dokumenterer aktuelt 100 madspildsforespørgsler pr. dag. Vi cacher søgninger i fem minutter og opdaterer kun ved dit valg.</p><p>Dit sprogvalg gemmes kun i denne browser.</p><div class="about-links"><a href="https://developer.sallinggroup.dev/apireference/food-waste" target="_blank" rel="noreferrer">Sallings API ↗</a><a href="https://github.com/HuayuanSong/naermad/blob/main/docs/setup.md#connect-salling" target="_blank" rel="noreferrer">Tilslut live data ↗</a><a href="https://github.com/komoot/photon" target="_blank" rel="noreferrer">Photon ↗</a></div></dialog>
 `;
 
 const localizeStatic = bindStaticTranslations(document.body);
+const configurationError =
+  "Konfigurationen kunne ikke indlæses. Genindlæs siden.";
 localizeStatic();
 $("#language").value = getLanguage();
 busy(false);
@@ -143,8 +158,10 @@ function message(text = "", error = false) {
   el.hidden = !text;
   el.classList.toggle("error", error);
 }
-function busy(value) {
+function busy(value, findingPlace = false) {
+  state.findingPlace = findingPlace;
   state.busy = value;
+  $("#radius").disabled = value || !state.ready;
   $("#refresh").disabled = value || !state.ready;
   $("#search-button").disabled = value || !state.ready;
   $("#locate").disabled = value || !state.ready;
@@ -152,7 +169,20 @@ function busy(value) {
     ? t("Søger …")
     : `${icon("search")} ${t("Find butikker")}`;
 }
-function initMap() {
+async function openMap() {
+  if (!state.ready || !$("#map-disclosure").open) return;
+  if (map) {
+    map.invalidateSize();
+    updateMap(true);
+    return;
+  }
+  try {
+    L = (await import("leaflet")).default;
+  } catch {
+    message(t("Kortet kunne ikke indlæses. Vælg en butik på listen."), true);
+    return;
+  }
+  if (map || !$("#map-disclosure").open) return;
   map = L.map("map", {
     zoomControl: false,
     zoomSnap: 0.1,
@@ -160,7 +190,11 @@ function initMap() {
     scrollWheelZoom: true,
     wheelPxPerZoomLevel: 120,
     attributionControl: true,
-  }).setView([56.15, 10.205], 13.5);
+  });
+  markers = L.layerGroup().addTo(map);
+  // Set the actual bounds before attaching the tile layer.
+  if (!state.origin) map.setView([56.15, 10.205], 13.5);
+  updateMap(true);
   L.control
     .zoom({
       zoomInTitle: getLanguage() === "en" ? "Zoom in" : "Zoom ind",
@@ -172,9 +206,18 @@ function initMap() {
     attribution:
       '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   }).addTo(map);
-  markers = L.layerGroup().addTo(map);
 }
 function updateMap(fit = false) {
+  if (!map || !$("#map-disclosure").open) return;
+  if (fit && state.origin) {
+    const points = [
+      [state.origin.lat, state.origin.lon],
+      ...state.stores.map((s) => [s.lat, s.lon]),
+    ];
+    if (points.length > 1)
+      map.fitBounds(points, { padding: [35, 35], maxZoom: 15, animate: false });
+    else map.setView(points[0], 13.5, { animate: false });
+  }
   markers.clearLayers();
   if (originMarker) map.removeLayer(originMarker);
   if (state.origin)
@@ -200,27 +243,33 @@ function updateMap(fit = false) {
     }).addTo(markers);
     const tip = document.createElement("span");
     tip.textContent = store.name;
+    const pin = marker.getElement();
+    pin.dataset.pin = store.id;
+    pin.setAttribute("aria-label", store.name);
+    pin.setAttribute("aria-pressed", String(store.id === state.store?.id));
+    pin.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        selectStore(store.id);
+      }
+    });
     marker.bindTooltip(tip);
     marker.on("click", () => selectStore(store.id));
   });
-  if (fit && state.origin) {
-    const points = [
-      [state.origin.lat, state.origin.lon],
-      ...state.stores.map((s) => [s.lat, s.lon]),
-    ];
-    if (points.length > 1)
-      map.fitBounds(points, { padding: [35, 35], maxZoom: 15 });
-    else map.setView(points[0], 13.5);
-  }
 }
 function renderStores() {
-  $("#refresh").hidden = state.demo || state.fetchedAt === null;
+  const focusedStore = document.activeElement?.dataset.store;
+  $("#refresh").hidden = state.demo || !state.origin;
   const status = $("#stock-status");
   status.hidden = !state.stockRefreshFailed;
   status.textContent = state.stockRefreshFailed
-    ? t("Lageret kunne ikke opdateres. Viser oplysninger hentet {time}.", {
-        time: formatTime(state.fetchedAt),
-      })
+    ? t(
+        "Lageret kunne ikke opdateres. Viser oplysninger hentet {time} for {place}.",
+        {
+          time: formatTime(state.store?.fetchedAt ?? state.fetchedAt),
+          place: t(state.origin.label),
+        },
+      )
     : "";
   $("#store-count").textContent = state.stores.length;
   $("#origin-label").textContent =
@@ -244,6 +293,10 @@ function renderStores() {
       : t(
           "Kun deltagende Netto, føtex og Bilka. Salling returnerer højst 20 butikker, så listen er ikke nødvendigvis komplet.",
         );
+  if (focusedStore)
+    document
+      .querySelector('[data-store="' + CSS.escape(focusedStore) + '"]')
+      ?.focus({ preventScroll: true });
 }
 function selectStore(id) {
   if (id && state.store?.id === id) return;
@@ -254,7 +307,12 @@ function selectStore(id) {
   renderStores();
   renderOffers();
   renderRecipes();
-  updateMap();
+  // Keep the focused Leaflet marker in place while changing the selection.
+  for (const pin of document.querySelectorAll(".store-pin")) {
+    const active = pin.dataset.pin === id;
+    pin.setAttribute("aria-pressed", String(active));
+    pin.firstElementChild.classList.toggle("active", active);
+  }
 }
 function cancelPendingGeneration() {
   generationController?.abort();
@@ -270,6 +328,8 @@ function invalidateGeneration() {
   state.ideasContext = null;
   state.generationMessage = "";
   state.variant = 0;
+  recipeOpener = null;
+  dialogRecipe = null;
   if ($("#recipe-dialog").open) $("#recipe-dialog").close();
 }
 function selectedOffers() {
@@ -286,7 +346,7 @@ function renderOffers() {
   }
   const offers = state.expanded ? s.offers : s.offers.slice(0, 9);
   $("#offers").innerHTML =
-    `<div class="offer-header"><div><div class="eyebrow">${state.demo ? "DEMO · " : ""}${escapeHtml(s.name)}</div><h2 id="offers-title">${t("Vælg dine varer")}</h2><p>${t("Vælg 1–6 varer, du vil bruge sammen. Du bestemmer.")}</p></div></div><div class="selection-heading"><span><strong>${state.selected.size}</strong> ${t("varer valgt ·")} ${s.offers.length} ${t("datovarer i butikken")}</span>${state.selected.size ? `<button id="clear-selection" class="text-button">${t("Ryd valg")}</button>` : ""}</div><div class="offer-grid">${offers.map((o) => `<article class="offer-card ${state.selected.has(o.id) ? "selected" : ""}"><button class="offer-toggle" data-offer="${escapeHtml(o.id)}" aria-pressed="${state.selected.has(o.id)}" aria-label="${state.selected.has(o.id) ? t("Fravælg") : t("Vælg")} ${escapeHtml(o.name)}"><div class="offer-card-top"><span class="discount">−${o.discount}%</span><span class="selection-icon">${icon(state.selected.has(o.id) ? "check" : "plus")}</span></div><h3>${escapeHtml(o.name)}</h3><div class="prices"><strong>${formatMoney(o.price)}</strong><s>${formatMoney(o.originalPrice)}</s></div><div class="unit-note">${o.unit === "kg" ? t("Pr. kg") : o.unit === "each" ? t("Pr. salgsenhed") : t("Prisenhed ikke oplyst")}</div></button><details class="offer-meta"><summary>${t("Pris og gyldighed")}</summary><p>${t("Tilbud til")} ${formatTime(o.endsAt)}. ${o.stock === null ? t("Lager ukendt.") : `${t("Vejledende lager:")} ${o.stock} ${o.unit === "kg" ? "kg" : o.unit === "each" ? t("stk.") : t("enheder")}.`} ${state.demo ? t("Eksempeldata.") : `${t("Hentet")} ${formatTime(state.fetchedAt)}.`}</p></details></article>`).join("")}</div>${s.offers.length > 9 ? `<button class="show-more" id="show-more">${state.expanded ? t("Vis færre varer") : t("Se alle {count} varer", { count: s.offers.length })} ↓</button>` : ""}${!s.offers.length ? `<div class="empty">${t("Ingen aktive datovarer i svaret. Prøv en anden butik.")}</div>` : ""}<p class="stock-note">${t("Varer kan være udsolgt ved ankomst. Priserne gælder varerne, ikke hele opskriften.")}</p>`;
+    `<div class="offer-header"><div><div class="eyebrow">${state.demo ? "DEMO · " : ""}${escapeHtml(s.name)}</div><h2 id="offers-title">${t("Vælg dine varer")}</h2><p>${t("Vælg 1–6 varer, du vil bruge sammen. Du bestemmer.")}</p></div></div><div class="selection-heading"><span><strong>${state.selected.size}</strong> ${t("varer valgt ·")} ${s.offers.length} ${t("datovarer i butikken")}</span>${state.selected.size ? `<button id="clear-selection" class="text-button">${t("Ryd valg")}</button>` : ""}</div><div class="offer-grid">${offers.map((o) => `<article class="offer-card ${state.selected.has(o.id) ? "selected" : ""}"><button class="offer-toggle" data-offer="${escapeHtml(o.id)}" aria-pressed="${state.selected.has(o.id)}" aria-label="${state.selected.has(o.id) ? t("Fravælg") : t("Vælg")} ${escapeHtml(o.name)}"><div class="offer-card-top"><span class="discount">−${o.discount}%</span><span class="selection-icon">${icon(state.selected.has(o.id) ? "check" : "plus")}</span></div><h3>${escapeHtml(o.name)}</h3><div class="prices"><strong>${formatMoney(o.price)}</strong><s>${formatMoney(o.originalPrice)}</s></div><div class="unit-note">${o.unit === "kg" ? t("Pr. kg") : o.unit === "each" ? t("Pr. salgsenhed") : t("Prisenhed ikke oplyst")}</div></button><details class="offer-meta"><summary>${t("Pris og gyldighed")}</summary><p>${t("Tilbud til")} ${formatTime(o.endsAt)}. ${o.stock === null ? t("Lager ukendt.") : `${t("Vejledende lager:")} ${o.stock} ${o.unit === "kg" ? "kg" : o.unit === "each" ? t("stk.") : t("enheder")}.`} ${state.demo ? t("Eksempeldata.") : `${t("Hentet")} ${formatTime(s.fetchedAt ?? state.fetchedAt)}.`}</p></details></article>`).join("")}</div>${s.offers.length > 9 ? `<button class="show-more" id="show-more">${state.expanded ? t("Vis færre varer") : t("Se alle {count} varer", { count: s.offers.length })} ↓</button>` : ""}${!s.offers.length ? `<div class="empty">${t("Ingen aktive datovarer i svaret. Prøv en anden butik.")}</div>` : ""}<p class="stock-note">${t("Varer kan være udsolgt ved ankomst. Priserne gælder varerne, ikke hele opskriften.")}</p>`;
 }
 function generationButtonLabel() {
   if (state.generating) {
@@ -352,6 +412,8 @@ function connectionStatusText() {
 function renderRecipes() {
   const inspire = state.mode === "inspire";
   const offers = selectedOffers();
+  const conflict =
+    !inspire && state.vegetarian && offers.some(vegetarianConflict);
   const candidates = inspire
     ? ideaCandidates(state.store?.offers || [], state.variant, state.vegetarian)
     : null;
@@ -372,6 +434,7 @@ function renderRecipes() {
       : `<p class="muted">${t("Vælg varer ovenfor. Der laves først en opskrift, når du trykker på knappen.")}</p>`;
   $("#generate").disabled =
     !(inspire ? candidates.offers.length : offers.length) ||
+    conflict ||
     state.generating ||
     coolingDown() ||
     !state.config?.recipeEndpoint ||
@@ -383,7 +446,9 @@ function renderRecipes() {
   $("#generate").setAttribute("aria-busy", String(state.generating));
   $("#cancel-generation").hidden = !state.generating;
   $("#generation-status").classList.toggle("is-loading", state.generating);
-  $("#generation-status").textContent = generationStatusText();
+  $("#generation-status").textContent = conflict
+    ? t(VEGETARIAN_CONFLICT)
+    : generationStatusText();
   renderIdeas();
   const recipe = state.generatedRecipe;
   if (!recipe) {
@@ -399,7 +464,7 @@ function renderRecipes() {
     (i) => i.productId === null && i.pantryItem === null,
   );
   $("#recipe-list").innerHTML =
-    `<article class="recipe-card generated-card"><div class="recipe-card-top"><span class="match-badge">${t("Ny AI-opskrift")} · ${recipe.servings} ${recipe.servings === 1 ? t("person") : t("personer")}</span><span class="recipe-time">${icon("clock")}${recipe.minutes} min.</span></div><h3>${escapeHtml(recipe.title)}</h3><p>${escapeHtml(recipe.description)}</p>${costSummary(recipeCost(recipe, state.recipeContext))}<div class="recipe-provenance"><strong>${inspire ? t("Bruger disse datovarer") : t("Bruger dine valgte varer")}</strong><p>${state.recipeContext.products.map((p) => escapeHtml(p.name)).join(" · ")}</p></div><div class="recipe-extras"><strong>${extras.length ? t("Køb også") : t("Ingen ekstra indkøb")}</strong><p>${extras.length ? extras.map((i) => escapeHtml(i.name)).join(", ") : t("Resten er på din liste over basisvarer.")}</p></div><div class="recipe-card-bottom"><button data-recipe="generated" class="recipe-link">${t("Se opskrift og indkøbsliste")} ${icon("arrow")}</button>${!inspire ? `<button id="another-recipe" class="text-button" ${state.variant >= 20 || state.generating || coolingDown() || !offers.length ? "disabled" : ""}>${t("Lav en anden idé")}</button>` : ""}</div></article>`;
+    `<article class="recipe-card generated-card"><div class="recipe-card-top"><span class="match-badge">${t("Ny AI-opskrift")} · ${recipe.servings} ${recipe.servings === 1 ? t("person") : t("personer")}</span><span class="recipe-time">${icon("clock")}${recipe.minutes} min.</span></div><h3>${escapeHtml(recipe.title)}</h3><p>${escapeHtml(recipe.description)}</p>${costSummary(recipeCost(recipe, state.recipeContext))}<div class="recipe-provenance"><strong>${inspire ? t("Bruger disse datovarer") : t("Bruger dine valgte varer")}</strong><p>${state.recipeContext.products.map((p) => escapeHtml(p.name)).join(" · ")}</p></div><div class="recipe-extras"><strong>${extras.length ? t("Køb også") : t("Ingen ekstra indkøb")}</strong><p>${extras.length ? extras.map((i) => escapeHtml(i.name)).join(", ") : t("Resten er på din liste over basisvarer.")}</p></div><div class="recipe-card-bottom"><button data-recipe="generated" class="recipe-link">${t("Se opskrift og indkøbsliste")} ${icon("arrow")}</button>${!inspire ? `<button id="another-recipe" class="text-button" ${conflict || state.variant >= 20 || state.generating || coolingDown() || !offers.length ? "disabled" : ""}>${t("Lav en anden idé")}</button>` : ""}</div></article>`;
 }
 function renderIdeas() {
   const result = state.ideas;
@@ -499,6 +564,9 @@ async function generateSuggestions() {
 }
 async function generate(ideaIndex, variant = state.variant) {
   if (state.generating || coolingDown()) return;
+  const selectedCount = state.selected.size;
+  removeExpiredOffers();
+  if (state.mode === "manual" && selectedCount !== state.selected.size) return;
   if (state.mode === "inspire" && ideaIndex === undefined)
     return generateSuggestions();
   state.extraPantry = $("#extra-pantry").value;
@@ -558,7 +626,7 @@ async function generate(ideaIndex, variant = state.variant) {
       state.recipeContext = context;
       if (!fromIdea) state.variant = variant;
       if (recipe.status === "ok" && (fromIdea || $("#recipe-dialog").open))
-        showRecipe();
+        showRecipe(ideaIndex);
     },
   });
 }
@@ -566,10 +634,21 @@ function shoppingText(recipe) {
   const context = state.recipeContext;
   return `${recipe.title} — ${recipe.servings} ${recipe.servings === 1 ? t("person") : t("personer")}\n${t("AI-genereret opskrift")}\n${t("Butik:")} ${context.storeName}\n\n${recipe.ingredients.map((i) => `${i.quantity} ${i.name} [${i.productId ? t("valgt datovare") : i.pantryItem ? t("har hjemme") : t("køb også")}]`).join("\n")}\n\n${costText(recipeCost(recipe, context))}\n\n${recipe.steps.map((s, i) => `${i + 1}. ${s}`).join("\n\n")}\n\n${t("AI-opskriften er ikke køkkentestet. Tjek mængder, tilberedning, allergener og holdbarhed.")}\nNærmad · https://huayuansong.github.io/naermad/`;
 }
-function showRecipe() {
+function showRecipe(ideaIndex) {
+  removeExpiredOffers();
   const recipe = state.generatedRecipe,
     context = state.recipeContext;
   if (!recipe || recipe.status !== "ok" || !context) return;
+  recipeOpener =
+    ideaIndex === undefined
+      ? "[data-recipe]"
+      : '[data-idea="' + ideaIndex + '"]';
+  const checked =
+    dialogRecipe === recipe
+      ? [...document.querySelectorAll(".shopping-list input")].map(
+          (item) => item.checked,
+        )
+      : [];
   dialogRecipe = recipe;
   const cost = recipeCost(recipe, context);
   const offerById = new Map(
@@ -592,8 +671,18 @@ function showRecipe() {
       t("Fra dit køkken"),
       recipe.ingredients.filter((i) => i.pantryItem !== null),
     )}<p class="list-note">${t("Tjek pakkestørrelser. Mængderne er til {count} personer; én nedsat pakke dækker ikke nødvendigvis behovet.", { count: recipe.servings })}</p></div><div class="method"><h3>${t("Sådan gør du")}</h3><ol>${recipe.steps.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ol><p class="recipe-caution">${t("AI-opskriften er ikke køkkentestet. Tjek tilberedning, allergener og varernes holdbarhed.")}</p></div></div><div class="dialog-actions"><button id="copy-list" class="primary-button">${t("Kopiér indkøbsliste")}</button><button id="download-list" class="secondary-button">${t("Gem som tekst")}</button><button id="print-recipe" class="text-button">${t("Udskriv")}</button><span id="copy-status" role="status"></span></div><p class="generation-credit">${t("Lavet")} ${formatTime(context.generatedAt)} · ${escapeHtml(context.model)}</p>`;
+  document.querySelectorAll(".shopping-list input").forEach((item, index) => {
+    item.checked = checked[index] ?? false;
+  });
   if (!$("#recipe-dialog").open) $("#recipe-dialog").showModal();
 }
+
+$("#recipe-dialog").addEventListener("close", () => {
+  // Rendering prices or a new result replaces the original button.
+  if (!recipeOpener || $("#recipe-dialog").open) return;
+  const button = $(recipeOpener);
+  (button && !button.disabled ? button : $("[data-recipe]"))?.focus();
+});
 
 function currentOffersById() {
   const now = Date.now();
@@ -651,47 +740,45 @@ function reconcileStore() {
   renderOffers();
   renderRecipes();
 }
-async function loadStores(origin, refresh = false) {
+async function loadStores(origin, { reset = false } = {}) {
   if (!state.ready) return;
   const request = ++state.fetchId;
-  if (!refresh) {
-    state.origin = origin;
-    state.stores = [];
-    state.store = null;
-    state.fetchedAt = null;
-    state.stockRefreshFailed = false;
-    state.selected.clear();
-    invalidateGeneration();
-    renderStores();
-    renderOffers();
-    renderRecipes();
-    updateMap(true);
-  }
+  const radius = Number($("#radius").value);
+  const samePlace =
+    !reset &&
+    state.origin?.lat === origin.lat &&
+    state.origin?.lon === origin.lon;
   busy(true);
   message(t("Finder butikker …"));
   try {
-    if (state.demo) {
-      state.stores = normalizeStores(demoData(), origin, state.radius);
-      state.fetchedAt = Date.now();
-      state.capped = false;
-    } else {
-      const result = await state.api.nearby(origin, state.radius);
-      if (request !== state.fetchId) return;
-      state.stores = result.stores;
-      state.fetchedAt = result.fetchedAt;
-      state.capped = result.capped;
-    }
+    // Commit the location, radius and stock together, only after a successful lookup.
+    const result = state.demo
+      ? {
+          stores: normalizeStores(state.demoInventory, origin, radius),
+          fetchedAt: Date.now(),
+          capped: false,
+        }
+      : await state.api.nearby(origin, radius);
     if (request !== state.fetchId) return;
+    state.origin = origin;
+    state.radius = radius;
+    state.stores = result.stores;
+    state.fetchedAt = result.fetchedAt;
+    state.capped = result.capped;
     state.stockRefreshFailed = false;
     const retained =
-      refresh && state.stores.find((store) => store.id === state.store?.id);
+      samePlace && state.stores.find((store) => store.id === state.store?.id);
     const missingStore =
-      refresh && !retained && state.generatedRecipe?.status === "ok";
+      samePlace && !retained && state.generatedRecipe?.status === "ok";
     if (retained || missingStore) {
       state.store = retained || { ...state.store, offers: [] };
       reconcileStore();
       renderStores();
-    } else selectStore(state.stores[0]?.id);
+    } else {
+      state.store = null;
+      selectStore(state.stores[0]?.id);
+    }
+    scheduleExpiry();
     updateMap(true);
     message(
       missingStore
@@ -709,14 +796,19 @@ async function loadStores(origin, refresh = false) {
               ),
     );
   } catch (e) {
-    if (request === state.fetchId) {
-      if (refresh && state.fetchedAt !== null) {
-        state.stockRefreshFailed = true;
-        removeExpiredOffers();
-        renderStores();
-      }
-      message(e.message, true);
+    if (request !== state.fetchId) return;
+    if (state.fetchedAt !== null) {
+      state.stockRefreshFailed = true;
+      $("#radius").value = String(state.radius);
+      removeExpiredOffers();
+    } else {
+      // Keep the failed location available to retry without geocoding it again.
+      state.origin = origin;
+      state.radius = radius;
+      updateMap(true);
     }
+    renderStores();
+    message(e.message, true);
   } finally {
     if (request === state.fetchId) busy(false);
   }
@@ -725,6 +817,7 @@ function resetDemo() {
   if (!state.ready) return;
   ++state.searchId;
   state.demo = true;
+  state.demoInventory = demoData();
   state.radius = 3;
   $("#radius").value = "3";
   $("#address").value = "";
@@ -732,7 +825,7 @@ function resetDemo() {
   $("#mode-badge").textContent = t("Demo · eksempeldata");
   $("#mode-badge").classList.remove("live");
   $("#demo-notice").hidden = false;
-  loadStores({ ...DEMO_ORIGIN });
+  loadStores({ ...DEMO_ORIGIN }, { reset: true });
 }
 $("#language").addEventListener("change", (event) => {
   const hadResult = state.generating || state.generatedRecipe || state.ideas;
@@ -746,8 +839,11 @@ $("#language").addEventListener("change", (event) => {
     state.generationMessage = t(
       "Sproget er ændret. Lav nye forslag eller en opskrift på det valgte sprog.",
     );
-  message();
-  busy(state.busy);
+  message(
+    state.configurationFailed ? configurationError : "",
+    state.configurationFailed,
+  );
+  busy(state.busy, state.findingPlace);
   renderStores();
   renderOffers();
   renderRecipes();
@@ -767,12 +863,36 @@ $("#language").addEventListener("change", (event) => {
     updateMap();
   }
 });
+function dismissAddresses() {
+  if ($("#addresses").hidden) return;
+  $("#addresses").hidden = true;
+  message();
+}
+$(".search-section").addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("#addresses").hidden) {
+    event.preventDefault();
+    dismissAddresses();
+    $("#address").focus();
+  }
+});
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".search-section")) dismissAddresses();
+});
+$("#address").addEventListener("input", () => {
+  // A result for the old text must never select a location for the new query.
+  if (state.findingPlace) {
+    ++state.searchId;
+    busy(false);
+    message();
+  }
+  dismissAddresses();
+});
 $("#search-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!state.ready) return;
+  if (!state.ready || state.busy) return;
   const id = ++state.searchId;
   $("#addresses").hidden = true;
-  busy(true);
+  busy(true, true);
   message(t("Søger efter adressen …"));
   try {
     const addresses = await state.api.search($("#address").value);
@@ -804,8 +924,7 @@ $("#addresses").addEventListener("click", (e) => {
   loadStores(place);
 });
 $("#radius").addEventListener("change", () => {
-  state.radius = Number($("#radius").value);
-  if (state.origin) loadStores(state.origin);
+  if (state.origin && $("#addresses").hidden) loadStores(state.origin);
 });
 $("#locate").addEventListener("click", () => {
   if (!state.ready) return;
@@ -820,7 +939,7 @@ $("#locate").addEventListener("click", () => {
   }
   const id = ++state.searchId;
   $("#addresses").hidden = true;
-  busy(true);
+  busy(true, true);
   message(t("Venter på din position …"));
   navigator.geolocation.getCurrentPosition(
     (p) => {
@@ -842,7 +961,7 @@ $("#locate").addEventListener("click", () => {
     { enableHighAccuracy: false, timeout: 12000, maximumAge: 60000 },
   );
 });
-$("#refresh").addEventListener("click", () => loadStores(state.origin, true));
+$("#refresh").addEventListener("click", () => loadStores(state.origin));
 $("#stores").addEventListener("click", (e) => {
   const button = e.target.closest("[data-store]");
   if (button) selectStore(button.dataset.store);
@@ -888,11 +1007,14 @@ for (const [selector, key, convert] of [
   ["#pantry", "pantry", (el) => el.checked],
   ["#extra-pantry", "extraPantry", (el) => el.value],
 ])
-  $(selector).addEventListener("change", (e) => {
-    state[key] = convert(e.target);
-    invalidateGeneration();
-    renderRecipes();
-  });
+  $(selector).addEventListener(
+    key === "extraPantry" ? "input" : "change",
+    (e) => {
+      state[key] = convert(e.target);
+      invalidateGeneration();
+      renderRecipes();
+    },
+  );
 document.querySelectorAll('[name="recipe-mode"]').forEach((radio) =>
   radio.addEventListener("change", (e) => {
     state.mode = e.target.value;
@@ -916,12 +1038,7 @@ $("#recipe-list").addEventListener("click", (e) => {
     generate(undefined, state.variant + 1);
   }
 });
-$("#map-disclosure").addEventListener("toggle", () => {
-  if (map && $("#map-disclosure").open) {
-    map.invalidateSize();
-    updateMap(true);
-  }
-});
+$("#map-disclosure").addEventListener("toggle", openMap);
 $("#demo-reset").addEventListener("click", resetDemo);
 $("#about-button").addEventListener("click", () =>
   $("#about-dialog").showModal(),
@@ -956,19 +1073,22 @@ $("#recipe-detail").addEventListener("input", (e) => {
     String(!input.value || !input.validity.valid),
   );
   const cost = recipeCost(state.generatedRecipe, context);
-  $("#recipe-cost-summary").innerHTML = costSummary(cost);
-  for (const line of cost.lines) {
-    const row = document.querySelector(`[data-cost-row="${line.id}"]`);
-    row.querySelector(".cost-line-total").textContent = costLineTotal(line);
-    row.querySelector(".cost-line-note").textContent = costLineNote(line);
-    row.querySelector(".cost-equation").textContent = costLineEquation(line);
-    row.querySelector(".cost-stock-warning").hidden = !line.shortStock;
-  }
-  renderRecipes();
+  const summary = costSummary(cost);
+  $("#recipe-cost-summary").innerHTML = summary;
+  $("#recipe-list .cost-summary").outerHTML = summary;
+  const line = cost.lines.find(
+    (item) => item.id === input.dataset.costQuantity,
+  );
+  const row = input.closest("[data-cost-row]");
+  row.querySelector(".cost-line-total").textContent = costLineTotal(line);
+  row.querySelector(".cost-line-note").textContent = costLineNote(line);
+  row.querySelector(".cost-equation").textContent = costLineEquation(line);
+  row.querySelector(".cost-stock-warning").hidden = !line.shortStock;
 });
 $("#recipe-detail").addEventListener("click", async (e) => {
   const b = e.target.closest("button");
   if (!b || !dialogRecipe) return;
+  removeExpiredOffers();
   if (b.id === "copy-list") {
     try {
       await navigator.clipboard.writeText(shoppingText(dialogRecipe));
@@ -998,15 +1118,21 @@ $("#recipe-detail").addEventListener("click", async (e) => {
 async function boot() {
   try {
     // Runtime connection settings can change independently of the bundled app.
-    const response = await fetch("./config.json", { cache: "no-store" });
-    if (!response.ok)
-      throw new Error(
-        t("Konfigurationen kunne ikke indlæses. Genindlæs siden."),
-      );
-    state.config = await response.json();
+    const response = await fetch("./config.json", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    });
+    const config = response.ok && (await response.json());
+    if (
+      !config ||
+      typeof config.sallingFrontendKey !== "string" ||
+      typeof config.geocoderUrl !== "string" ||
+      typeof config.tileUrl !== "string"
+    )
+      throw new Error("Missing runtime configuration");
+    state.config = config;
     state.api = createApi(state.config);
     state.demo = !state.config.sallingFrontendKey;
-    initMap();
     state.ready = true;
     busy(false);
     if (state.demo) resetDemo();
@@ -1017,11 +1143,12 @@ async function boot() {
       renderOffers();
       renderRecipes();
     }
-  } catch (e) {
+    openMap();
+  } catch {
     state.ready = false;
     state.configurationFailed = true;
     busy(false);
-    message(e.message, true);
+    message(configurationError, true);
     $("#mode-badge").textContent = t("Ikke tilsluttet");
   }
 }
@@ -1046,6 +1173,26 @@ function removeExpiredOffers() {
   }
   renderStores();
 }
-// Expiration is checked locally; no timer polls the API or consumes its quota.
-setInterval(removeExpiredOffers, 60000);
+// Timers can be suspended in a background tab. Always recheck on return.
+function scheduleExpiry() {
+  clearTimeout(expiryTimer);
+  let next = Infinity;
+  for (const store of state.stores)
+    for (const offer of store.offers)
+      next = Math.min(next, Date.parse(offer.endsAt));
+  if (Number.isFinite(next))
+    expiryTimer = setTimeout(
+      () => {
+        removeExpiredOffers();
+        scheduleExpiry();
+      },
+      Math.min(Math.max(0, next - Date.now()), 2147483647),
+    );
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    removeExpiredOffers();
+    scheduleExpiry();
+  }
+});
 boot();

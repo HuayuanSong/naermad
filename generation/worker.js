@@ -14,10 +14,18 @@ import {
 import { translateError } from "../shared/translations.js";
 
 import { ideasSchema, buildIdeasMessages, validateIdeas } from "./ideas.js";
-import { NO_VEGETARIAN_OFFERS, vegetarianConflict } from "./ingredients.js";
+import {
+  NO_VEGETARIAN_OFFERS,
+  VEGETARIAN_CONFLICT,
+  vegetarianConflict,
+} from "./ingredients.js";
 
 async function readJson(request, maxBody = 12000) {
-  if (!request.headers.get("Content-Type")?.startsWith("application/json"))
+  const mediaType = request.headers
+    .get("Content-Type")
+    ?.split(";", 1)[0]
+    .trim();
+  if (mediaType?.toLowerCase() !== "application/json")
     throw new RecipeError("Send JSON.", 415);
   if (Number(request.headers.get("Content-Length")) > maxBody)
     throw new RecipeError("Forespørgslen er for stor.", 413);
@@ -245,15 +253,23 @@ export default {
         },
       });
     if (request.method !== "POST") return json({ error: "Brug POST." }, 405);
+    const isIdeas = path === "/ideas";
+    let stage = "request";
     try {
-      const isIdeas = path === "/ideas";
       const raw = await readJson(request, isIdeas ? 64000 : 12000);
       if (raw?.language === "en" || raw?.language === "da")
         language = raw.language;
       const input = isIdeas ? validateIdeasRequest(raw) : validateRequest(raw);
+      if (
+        !isIdeas &&
+        input.vegetarian &&
+        input.products.some(vegetarianConflict)
+      )
+        throw new RecipeError(VEGETARIAN_CONFLICT);
       // These are approximate per-location burst limits, not a global budget.
       // Workers Free's provider quota is the hard, non-billable daily ceiling.
       if (env.RATE_LIMITER) {
+        stage = "rate_limit";
         const ip = request.headers.get("CF-Connecting-IP") || "local";
         const result = await env.RATE_LIMITER.limit({ key: `recipe:${ip}` });
         if (!result.success) {
@@ -267,6 +283,7 @@ export default {
           );
         }
       }
+      stage = "provider";
       const result = await (isIdeas ? generateIdeas : generateRecipe)(
         input,
         env,
@@ -282,6 +299,16 @@ export default {
       );
       return json(result);
     } catch (e) {
+      const status = e instanceof RecipeError ? e.status : 503;
+      if (status >= 500 || status === 429)
+        console.warn(
+          JSON.stringify({
+            event: "generation_failed",
+            route: path,
+            stage: status === 502 ? "model_output" : stage,
+            status,
+          }),
+        );
       if (e instanceof RecipeError) {
         if (e.retryAfter) headers["Retry-After"] = String(e.retryAfter);
         return json({ error: e.message }, e.status);

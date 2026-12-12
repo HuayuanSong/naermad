@@ -60,7 +60,7 @@ deployment, component ownership and request limits.
 
 ## Run locally
 
-Requires Node.js 22.12+ or a supported newer version.
+Use Node.js 22.19+ or a supported newer version for the locked Wrangler toolchain.
 
 ```sh
 npm ci

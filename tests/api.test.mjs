@@ -37,6 +37,33 @@ test("nearby requests use documented endpoint and header; selection can reuse ca
   await api.nearby(DEMO_ORIGIN, 3);
   assert.equal(count, 2);
 });
+test("returning to a cached radius retains newer prices and sold-out lots without another request", async () => {
+  const inventory = demoData(now);
+  let calls = 0,
+    clock = now;
+  const api = createApi(config, {
+    now: () => clock,
+    fetcher: async () => {
+      calls++;
+      return Response.json(inventory);
+    },
+  });
+  const first = await api.nearby(DEMO_ORIGIN, 3);
+  clock += 3000;
+  inventory[0].clearances[0].offer.newPrice = 7;
+  inventory[0].clearances[1].offer.stock = 0;
+  await api.nearby(DEMO_ORIGIN, 5);
+  const again = await api.nearby(DEMO_ORIGIN, 3);
+  const store = again.stores.find((item) => item.id === "demo-1");
+  assert.equal(again.fetchedAt, first.fetchedAt);
+  assert.equal(store.fetchedAt, clock);
+  assert.equal(store.offers[0].price, 7);
+  assert.equal(
+    store.offers.some((item) => item.name.includes("Babyspinat")),
+    false,
+  );
+  assert.equal(calls, 2);
+});
 test("coalesces simultaneous identical calls", async () => {
   let count = 0;
   const api = createApi(config, {

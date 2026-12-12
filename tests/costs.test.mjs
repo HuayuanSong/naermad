@@ -53,6 +53,45 @@ test("unsupported multipack labels stay estimated instead of using one inner con
   assert.equal(explicit.estimated, false);
 });
 
+test("multipack labels price the entire retail unit in either order", () => {
+  for (const label of ["125 g × 4", "125GX4", "4 x 125 g", "4×125G"]) {
+    const offers = [product("Yoghurt " + label, 12)];
+    const cost = calculate(offers, [ingredient("500 g")]);
+    assert.equal(cost.cents, 1200, label);
+    assert.equal(cost.estimated, false, label);
+    assert.equal(calculate(offers, [ingredient("501 g")]).cents, 2400);
+  }
+  for (const label of [
+    "125 g x 4 x 2",
+    "2x125gx4",
+    "125 g x 1.5",
+    "125 g x 4 g",
+    "125 g x 3–4",
+  ])
+    assert.equal(packAmount(label), null, label);
+});
+
+test("recipe pack counts are summed before rounding and never treated as kilograms", () => {
+  const offers = [product("Yoghurt 4 x 125 g", 12, "each", 1)];
+  for (const quantity of ["2 packs", "2 pakker"]) {
+    const cost = calculate(offers, [ingredient(quantity)]);
+    assert.equal(cost.cents, 2400);
+    assert.equal(cost.lines[0].assumed, false);
+    assert.equal(cost.lines[0].shortStock, true);
+    assert.equal(
+      calculate(offers, [ingredient(quantity)], { p1: 1 }).cents,
+      1200,
+    );
+    assert.equal(
+      calculate([product("Yoghurt", 12, "kg")], [ingredient(quantity)]).missing,
+      1,
+    );
+  }
+  const halves = [ingredient("1/2 pack"), ingredient("½ pakke")];
+  assert.equal(calculate(offers, halves).estimated, false);
+  assert.equal(calculate(offers, halves).cents, 1200);
+});
+
 test("weight-priced purchases round exact half cents consistently, including edits", () => {
   for (const [grams, price] of [
     [350, 3.3],

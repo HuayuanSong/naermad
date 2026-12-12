@@ -377,6 +377,7 @@ h1 em {
 }
 .address-results button > span {
   flex: 1;
+  overflow-wrap: anywhere;
 }
 .address-results button:hover {
   background: #fdf0e8;
@@ -616,7 +617,8 @@ h1 em {
   border: 1px solid #e7d9d3;
   background: #fffdfb;
   border-radius: 6px;
-  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
   transition:
     border-color 0.15s,
     background 0.15s;
@@ -627,6 +629,7 @@ h1 em {
 }
 .offer-toggle {
   text-align: left;
+  overflow-wrap: anywhere;
   width: 100%;
   background: transparent;
   padding: 13px 14px 7px;
@@ -670,6 +673,7 @@ h1 em {
   border-color: #b63724;
 }
 .offer-toggle h3 {
+  hyphens: auto;
   font-size: 14px;
   line-height: 1.45;
   font-weight: 600;
@@ -1656,7 +1660,22 @@ dialog h3 {
 .store-pin span {
   background: #4d3d80;
 }
+@media (max-width: 420px) {
+  .search-form .primary-button {
+    padding-inline: 8px;
+  }
+  .radius-field {
+    padding-inline: 0;
+    white-space: nowrap;
+  }
+}
 @media (max-width: 380px) {
+  .radius-field > span {
+    display: none;
+  }
+  .offer-toggle {
+    padding-inline: 9px;
+  }
   .site-header {
     gap: 8px;
   }
@@ -1731,6 +1750,7 @@ dialog h3 {
   margin-top: 10px;
 }
 .product-chips span {
+  overflow-wrap: anywhere;
   background: #fbe8df;
   border: 1px solid #e7d9d3;
   padding: 8px 11px;

@@ -4,7 +4,7 @@
 
 ## Local development
 
-Use Node.js 22.12+ or a supported newer version.
+Use Node.js 22.19+ or a supported newer version for the locked Wrangler toolchain.
 
 ```sh
 npm ci
@@ -131,6 +131,9 @@ npx wrangler deploy --dry-run
 On Linux CI, Playwright uses `npx playwright install --with-deps chromium`.
 An existing Chromium-compatible executable can be selected with
 `PLAYWRIGHT_EXECUTABLE_PATH`.
+
+For an additional WebKit run, leave `PLAYWRIGHT_EXECUTABLE_PATH` unset and use
+`npx playwright install webkit` followed by `npm run test:browser -- --browser=webkit`.
 
 [Oxlint](https://oxc.rs/docs/guide/usage/linter.html) runs correctness rules, including
 undefined names and unused variables, with separate browser, Worker and Node globals.

@@ -8,24 +8,33 @@ const substitute =
   /\b(?:plant[- ]based|plantebasere(?:t|de)|veganske?|vegan|vegetariske?|vegetarian|meat[- ]free|kødfrie?|facon|tempeh|tofu)\b/iu;
 const alternatives =
   /(?:meat alternatives|alternatives? to meat|alternativer til kød|kødalternativer)/iu;
-const meat =
-  /\b(?:bacon|pancetta|pork|beef|chicken|turkey|ham|meat ?balls?|salmon|tuna|cod|anchov(?:y|ies)|prawns?|rejer|laks|torsk|tun|(?:lands|serrano)?skinke|ribben|kødboller|frikadeller|kylling(?:e(?:bryst|filet|bouillon|kød))?|oksekød|hakket gris(?:ekød)?|svinekød|kødbouillon)\b/iu;
+// Match complete terms so names like "pølsebrød" and "beefsteak tomatoes"
+// stay eligible. These checks cover known contradictions, not ingredient lists.
+const meatTerms = [
+  /(?<!\p{L})(?:bacon(?:strips|tern)?|pancetta|pork|beef|chicken|turkey|duck|lamb|veal|ham|sausages?|salami|salsiccia|meat ?balls?)(?!\p{L})/iu,
+  /(?<!\p{L})(?:salmon|tuna|cod|anchov(?:y|ies)|prawns?|shrimps?|fish|seafood|rejer|laks(?:efilet)?|torsk(?:efilet)?|tun|fisk(?:efilet|efrikadeller)?)(?!\p{L})/iu,
+  /(?<!\p{L})(?:(?:lands|serrano)?skinke(?:strimler|tern|kød)?|ribben|kødboller|frikadeller|kyll|kylling\p{L}*|kalkun(?:bryst)?|oksekød|gris(?:ekød)?|svinekød|kødbouillon)(?!\p{L})/iu,
+  /(?<!\p{L})(?:mørbrad(?:gryde)?|nakkefilet|flæsk|spareribs|medister|leverpostej|hamburgerryg|lam|lamme(?:krone|culotte|kød)|(?:blod|grill|brunch|kød|rulle|spege|lamme|party)?pølser?)(?!\p{L})/iu,
+];
+const includesMeat = (name) => meatTerms.some((term) => term.test(name));
 const meatAisle =
-  /(?:^|>)\s*(?:meat|meat ?balls?|pork|beef|poultry|chicken|fish|seafood|kød|kødboller|frikadeller|grisekød|oksekød|fjerkræ|fisk|skaldyr)\s*(?:>|$)/iu;
+  /(?:^|>)\s*(?:meat|meat ?balls?|pork|beef|lamb|poultry|chicken|prepared chicken|fish|seafood|sausages(?: specialities)?|chopped ham|liver paste patee|bacon|kød|kødboller|frikadeller|grisekød|oksekød|fjerkræ|fisk|skaldyr|lammekød)\s*(?:>|$)/iu;
 
 export function vegetarianConflict({ name, category = "" }) {
   if (substitute.test(name)) {
-    const parts = name.split(/\s+(?:med|og|with|and)\s+/iu);
-    if (parts.some((part) => meat.test(part) && !substitute.test(part)))
+    const parts = name.split(/\s+(?:med|og|with|and)\s+|[,;&+]/iu);
+    if (parts.some((part) => includesMeat(part) && !substitute.test(part)))
       return true;
     if (substitute.test(parts[0])) return false;
   }
   if (alternatives.test(category)) return false;
-  return meatAisle.test(category) || meat.test(name);
+  return meatAisle.test(category) || includesMeat(name);
 }
 
 export const NO_VEGETARIAN_OFFERS =
   "Ingen egnede varer til vegetariske forslag. Prøv en anden butik.";
+export const VEGETARIAN_CONFLICT =
+  "En valgt vare ser ud til at indeholde kød eller fisk. Fjern varen eller slå Vegetarisk fra.";
 
 export function misnamedMince(product, ingredient) {
   return (

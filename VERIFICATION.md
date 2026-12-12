@@ -1,4 +1,38 @@
-# Verification — generated recipes, 1 November 2026
+# Nærmad verification
+
+## Application audit, 12 December 2026
+
+The audit used the public frontend and a local checkout starting at `a7c1807`.
+One public location search for Fisketorvet in Copenhagen returned 15 stores,
+518 clearance entries and 347 distinct shelf labels. The local production build
+replayed that response. Browser tests used synthetic inventory and model replies.
+No new inference request or deployment was made.
+
+The integration review covered Salling's [Anti Food Waste API](https://developer.sallinggroup.dev/apireference/food-waste),
+Cloudflare's [structured output format](https://developers.cloudflare.com/workers-ai/features/json-mode/)
+and the [Workers rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
+
+| Area | Finding and verification |
+| --- | --- |
+| Shopping costs | A synthetic `125 g × 4` yoghurt label gave DKK 48 for 500 g at DKK 12 per sale unit. Both multiplier orders now give DKK 12. Tests cover ambiguous labels, Danish and English pack counts, stock warnings and manual overrides. |
+| Vegetarian choices | The revised filter flagged 46 additional distinct labels in the Copenhagen sample, including lamb sausages and ham strips. Tests retain `pølsebrød`, plant-based mince and salads from mixed aisles. Shelf labels alone cannot prove dietary suitability. |
+| Stock and search | Switching from 3 km to 5 km and back no longer restores an older price or sold-out lot. Tests cover malformed responses, stale address results, retrying an initial lookup, expiry while generating and the open checklist. |
+| Map and loading | At a 390 px viewport, the closed map went from 16 intercepted tile requests through the search to zero. Opening it displayed 15 markers. Initial decoded JavaScript fell from 240,980 to 96,911 bytes. These measurements describe one search and its replay. |
+| Mobile and keyboard use | Long shelf labels clipped inside cards despite a page that fit the viewport. With the new wrapping rules, expanding each store at 320 px in English showed no overflow in tested cards, labels or buttons. Regression checks cover both languages, keyboard marker selection and dialog focus. |
+| Generation and operations | The Worker rejects incompatible manual selections before inference. Tests check strict JSON media types, private error handling, malformed retry headers, response timeouts and preference changes during generation. The Wrangler lockfile update cleared the development dependency advisory. |
+
+The local checks passed with 62 unit and API tests and 39 browser tests in
+each of Chrome and WebKit. Lint, formatting of the changed source files, the Vite
+production build, the Worker dry run and both full and production-only dependency
+audits passed. Automated accessibility checks cover selected views and dialogs.
+
+The archived November samples were replayed through the current validators.
+The opaque `SF BP M. 250G` input is now rejected before generation. The other
+13 samples passed validation, including valid model refusals. This checks how
+the application handles saved responses. Current recipe quality and provider
+latency were not measured.
+
+## Generated recipes, 1 November 2026
 
 ## Automated and visual checks
 

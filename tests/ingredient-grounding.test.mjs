@@ -90,6 +90,47 @@ test("vegetarian inspiration filters meat before the 60-product cap and preserve
   assert.equal(ideasInput(store, { ...options, vegetarian: false }).total, 64);
 });
 
+test("vegetarian suggestions screen Danish shelf abbreviations and specific aisles without filtering bread or substitutes", () => {
+  const ineligible = [
+    ["LAMMEPØLSER LUDVIG", "Meat Fish>Lamb"],
+    ["SKINKESTRIMLER STEFF H."],
+    [
+      "JULEPOSTEJ BACO STRYHNS",
+      "Dairy And Cold Storage>Lunch Meats>Liver Paste Patee",
+    ],
+    ["GRILLPØLSE NH SALLING"],
+    [
+      "KYL.STRIMLER NÆMT",
+      "Dairy And Cold Storage>Lunch Meats>Prepared Chicken",
+    ],
+    ["PASTA M/KYLL.PERSIL. NÆMT"],
+    ["MEDISTER 500G SLAGTEREN"],
+    ["Røget mørbrad"],
+    ["Vegetarisk pasta med bacon"],
+    ["Tofu and ham"],
+  ].map(([name, category], i) => ({
+    ...meatballs,
+    id: "m" + i,
+    name,
+    category,
+  }));
+  const eligible = [
+    salad,
+    offers[0],
+    ...[
+      "Pølsebrød",
+      "Pølsehorndej",
+      "Beefsteak tomatoes",
+      "Plant-based chicken",
+      "Veganske grillpølser",
+    ].map((name, i) => ({ ...salad, id: "v" + i, name, category: "" })),
+  ];
+  assert.deepEqual(
+    ideasInput([...ineligible, ...eligible], options).offers,
+    eligible,
+  );
+});
+
 test("a mixed catalog sent directly to the Worker keeps the original IDs of suitable products in both prompt and schema", async () => {
   const catalog = [meatballs, offers[0], salad].map((p, i) => ({
     id: "p" + (i + 1),

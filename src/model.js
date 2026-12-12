@@ -26,7 +26,9 @@ export function normalizeOffer(raw, storeId, _index, now = Date.now()) {
     o.originalPrice <= o.newPrice
   )
     return null;
-  if (numeric(o.stock) && o.stock <= 0) return null;
+  if (o.stock != null && (!numeric(o.stock) || o.stock <= 0)) return null;
+  if (typeof o.startTime !== "string" || typeof o.endTime !== "string")
+    return null;
   const start = Date.parse(o.startTime),
     end = Date.parse(o.endTime);
   // Unknown validity is not sufficient evidence for an active offer.
@@ -72,18 +74,21 @@ export function normalizeOffer(raw, storeId, _index, now = Date.now()) {
 }
 
 export function normalizeStores(raw, origin, radius, now = Date.now()) {
-  if (!Array.isArray(raw))
+  // An upstream format change must not replace good stock with an empty list.
+  if (
+    !Array.isArray(raw) ||
+    raw.some((row) => !row?.store?.id || !Array.isArray(row.clearances))
+  )
     throw new Error(
       "Salling returnerede et ukendt dataformat. Prøv igen senere.",
     );
   const seen = new Set();
   return raw
     .flatMap((row) => {
-      const s = row?.store;
+      const s = row.store;
+      const storeId = String(s.id);
       if (
-        !s ||
-        !s.id ||
-        seen.has(s.id) ||
+        seen.has(storeId) ||
         !Array.isArray(s.coordinates) ||
         s.coordinates.length < 2 ||
         !s.coordinates.every(numeric)
@@ -98,12 +103,10 @@ export function normalizeStores(raw, origin, radius, now = Date.now()) {
       if (Math.abs(lon) > 180 || Math.abs(lat) > 90) return [];
       const distance = distanceKm(origin, { lat, lon });
       if (distance > radius) return [];
-      seen.add(s.id);
+      seen.add(storeId);
       const pricesByLot = new Map();
-      const offers = (
-        Array.isArray(row.clearances) ? row.clearances : []
-      ).flatMap((item, i) => {
-        const offer = normalizeOffer(item, s.id, i, now);
+      const offers = row.clearances.flatMap((item, i) => {
+        const offer = normalizeOffer(item, storeId, i, now);
         if (!offer) return [];
         const prices = pricesByLot.get(offer.id) ?? new Set();
         if (prices.has(offer.price)) return [];
@@ -117,7 +120,7 @@ export function normalizeStores(raw, origin, radius, now = Date.now()) {
       }
       return [
         {
-          id: String(s.id),
+          id: storeId,
           name: String(s.name || "Butik"),
           brand: s.brand,
           lat,

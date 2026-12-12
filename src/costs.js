@@ -1,14 +1,14 @@
 // Cost of the discounted products to BUY. Extras and pantry items are excluded.
 // Quantities come from the recipe and explicit pack labels, never model-made prices.
 const numberPattern = String.raw`(?:\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:[.,]\d+)?|[½¼¾])`;
-const unitPattern = String.raw`(?:kilograms?|kilogram|kg|grams?|gram|gr|g|millilit(?:re|er)s?|ml|cl|dl|lit(?:re|er)s?|liter|l|stk\.?|stykker|pieces?|pcs?\.?|heads?|(?:hoveder|hoved)|æg|eggs?)`;
+const unitPattern = String.raw`(?:kilograms?|kg|grams?|gr|g|millilit(?:re|er)s?|ml|cl|dl|lit(?:re|er)s?|l|stk\.?|stykker|pieces?|pcs?\.?|heads?|hoved(?:er)?|æg|eggs?)`;
 const amountRegex = new RegExp(
-  `^(${numberPattern})\\s*(${unitPattern})\\.?$`,
+  `^(${numberPattern})\\s*(${unitPattern}|packs?|pakker?)\\.?$`,
   "iu",
 );
+const fractions = { "½": 0.5, "¼": 0.25, "¾": 0.75 };
 function number(value) {
-  if ({ "½": 0.5, "¼": 0.25, "¾": 0.75 }[value])
-    return { "½": 0.5, "¼": 0.25, "¾": 0.75 }[value];
+  if (Object.hasOwn(fractions, value)) return fractions[value];
   // A period followed by three digits may be a Danish thousands separator.
   if (/^[1-9]\d*\.\d{3}$/.test(value)) return null;
   const fraction = value.match(/^(?:(\d+)\s+)?(\d+)\/(\d+)$/);
@@ -23,6 +23,7 @@ export function parseAmount(text) {
   const value = number(match[1]),
     unit = match[2].toLowerCase().replace(/\.$/, "");
   if (value === null) return null;
+  if (/^(?:pack|pakke)/.test(unit)) return { dimension: "pack", value };
   if (/^(kg|kilogram)/.test(unit))
     return { dimension: "mass", value: value * 1000 };
   if (/^(g|gr|gram)/.test(unit)) return { dimension: "mass", value };
@@ -33,25 +34,33 @@ export function parseAmount(text) {
     return { dimension: "volume", value: value * 1000 };
   return { dimension: "count", value };
 }
+const secondUnit = new RegExp("^\\s*" + unitPattern + "(?!\\p{L})", "iu");
 export function packAmount(name) {
   // Ambiguous weights (e.g. gross and drained), ranges and mixed sizes need checking.
   const regex = new RegExp(
-    `(?<![\\p{L}\\d.,/])(?:(${numberPattern})\\s*[x×]\\s*)?(${numberPattern})\\s*(${unitPattern})(?![\\p{L}\\d])`,
+    `(?<![\\p{L}\\d.,/])(?:(${numberPattern})\\s*[x×]\\s*)?(${numberPattern})\\s*(${unitPattern})(?:\\s*[x×]\\s*(\\d+))?(?![\\p{L}\\d])`,
     "giu",
   );
   const matches = [...name.matchAll(regex)];
   if (matches.length !== 1 || /\d\s*[-–/]\s*\d/.test(name)) return null;
-  const prefix = name.slice(0, matches[0].index);
+  const [match] = matches;
+  const prefix = name.slice(0, match.index);
+  const suffix = name.slice(match.index + match[0].length);
   // Do not parse the tail of a spaced number or an unsupported nested multipack.
-  if (/\d\s+$|\d\s*[x×]\s*$/i.test(prefix)) return null;
+  if (
+    /\d\s+$|\d\s*[x×]\s*$/i.test(prefix) ||
+    /^\s*[x×](?=\s|\d|$)/i.test(suffix) ||
+    (match[1] && match[4]) ||
+    (match[4] && (/^(?:[.,]\d|\s+\d)/.test(suffix) || secondUnit.test(suffix)))
+  )
+    return null;
   // A weight beside "4-pak" may describe one container or the entire pack.
   if (/\b\d+\s*-?\s*(?:pak(?:ke|ker)?|packs?)\b/iu.test(name)) return null;
-  const match = matches[0],
-    amount = parseAmount(`${match[2]} ${match[3]}`);
+  const amount = parseAmount(`${match[2]} ${match[3]}`);
   if (!amount) return null;
-  if (match[1]) {
-    const multiple = number(match[1]);
-    if (!Number.isInteger(multiple)) return null;
+  if (match[1] || match[4]) {
+    const multiple = number(match[1] || match[4]);
+    if (!Number.isSafeInteger(multiple)) return null;
     amount.value *= multiple;
   }
   return amount;
@@ -80,10 +89,13 @@ export function recipeCost(
       (i) => i.productId === product.id,
     );
     const required = requiredAmount(ingredients);
-    const pack = packAmount(offer.name);
     let quantity = null,
       assumed = false;
     if (offer.unit === "each") {
+      const pack =
+        required?.dimension === "pack"
+          ? { dimension: "pack", value: 1 }
+          : packAmount(offer.name);
       if (required && pack && required.dimension === pack.dimension)
         quantity = Math.ceil(Number((required.value / pack.value).toFixed(9)));
       else {

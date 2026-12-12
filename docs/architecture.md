@@ -31,13 +31,16 @@ the Cloudflare Worker, which invokes a model hosted by Cloudflare Workers AI.
    `GET /v1/food-waste/` using an origin-restricted frontend key. The response includes
    store metadata and clearance offers, so no separate Stores API call is needed.
    The browser filters invalid, expired and sold-out offers and unsupported brands.
-   Leaflet displays the locations over OpenStreetMap tiles.
+   The browser loads Leaflet and requests OpenStreetMap tiles when the visitor
+   opens the map. A list-only search makes no tile requests.
 3. **Choose how to generate.** Manual mode sends 1–6 selected products to `POST /recipe`.
    Both routes send available retailer categories alongside the shelf labels.
    Inspiration sends up to 60 unique, unexpired products to `POST /ideas`
    and returns up to three dish outlines. For vegetarian suggestions, the browser
    filters clear meat and fish matches before sampling. The Worker repeats that
-   check before sending the catalog to the model. Choosing an outline makes a separate
+   check before sending the catalog to the model. Manual selections with a clear
+   conflict stop before inference. These checks use shelf names and categories.
+   They cannot certify ingredients. Choosing an outline makes a separate
    `POST /recipe` request with its products, title, description and expected extras.
    Larger inventories rotate through another bounded selection when requesting
    new ideas; this is not an exhaustive inventory search.
@@ -51,9 +54,12 @@ the Cloudflare Worker, which invokes a model hosted by Cloudflare Workers AI.
    offer snapshot and computes purchase costs locally. The recipe, cost breakdown
    and shopping list can be copied, downloaded or printed.
 
-Refreshing the same store retains recipes and edited quantities. When a discount
-disappears, its ingredient is flagged and the current subtotal excludes it.
-A failed refresh shows the previous inventory with its retrieval time.
+Refreshing the same store retains recipes and edited quantities. Each search keeps
+its own cache lifetime. When searches overlap, a cached list uses the latest
+observed stock for each store. A failed refresh shows the previous location and
+retrieval time. A local timer runs at the next expiry and the browser rechecks
+offers when the tab becomes visible. The subtotal excludes unavailable discounts
+and the shopping list flags them.
 
 Both AI routes share the retry deadline supplied by the Worker. A failed replacement
 leaves the previous results visible. Choosing a different store, product, preference
@@ -74,7 +80,9 @@ extra ingredients.
 
 - Compatible quantities are matched to explicit pack sizes. For example, 600 g from
   400 g packs at 25 kr. requires two packs and costs 50 kr. References to the same
-  product are combined before rounding; weight-priced items use kilograms.
+  product are combined before rounding. Both `4 × 125 g` and `125 g × 4` describe
+  500 g per retail unit. Explicit pack counts apply to each-priced items.
+  Weight-priced items use kilograms.
 - Unmatched each-priced quantities assume one sale unit and are labelled estimated.
   Unknown weight quantities or price units remain unpriced, producing a subtotal.
   Users can edit purchase quantities without another API or model request.
@@ -130,10 +138,12 @@ Salling key. Providers still receive network metadata. The Worker uses the clien
 IP for rate limiting; CORS is a browser restriction, not authentication.
 
 There is no application database, visitor account, analytics or saved address
-history. Search results, offers and recipes live in browser memory; only the
-language preference is stored in localStorage. Worker application logs contain
-event, provider, model, result status and token counts, not prompt/recipe text or
-credentials. Logs are sampled at 10%, traces at 1%, and invocation logs are disabled.
+history. Search results, offers and recipes live in browser memory. Only the
+language preference is stored in localStorage. Successful Worker events record
+provider, model, result status and token counts. Failure events record the route,
+processing stage and HTTP status. Application logs exclude prompt and recipe text,
+provider error details and credentials. Logs are sampled at 10%, traces at 1%,
+and invocation logs are disabled.
 
 ## Capacity and limitations
 

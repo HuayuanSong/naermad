@@ -40,6 +40,67 @@ const req = (body = input(), options = {}) =>
     ...options,
   });
 
+test("the Worker rejects contradictory selections in both languages before spending quota", async () => {
+  let calls = 0;
+  const env = {
+    RATE_LIMITER: {
+      limit: async () => {
+        calls++;
+        return { success: true };
+      },
+    },
+    AI: {
+      run: async () => {
+        calls++;
+      },
+    },
+  };
+  for (const [language, reason] of [
+    ["en", /meat or fish/],
+    ["da", /kød eller fisk/],
+  ]) {
+    const response = await worker.fetch(
+      req({
+        ...input(),
+        language,
+        products: [{ id: "p1", name: "SKINKETERN" }],
+      }),
+      env,
+    );
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, reason);
+  }
+  assert.equal(calls, 0);
+});
+
+test("JSON media types are exact and provider diagnostics exclude request and model content", async (t) => {
+  const events = [];
+  t.mock.method(console, "warn", (event) => events.push(JSON.parse(event)));
+  const send = (type) =>
+    worker.fetch(
+      req(input(), { headers: { Origin: origin, "Content-Type": type } }),
+      {
+        AI: {
+          run: async () => {
+            throw new Error("private provider details");
+          },
+        },
+      },
+    );
+  assert.equal((await send("application/jsonp")).status, 415);
+  const failure = await send("Application/JSON; charset=utf-8");
+  assert.equal(failure.status, 503);
+  assert.doesNotMatch(await failure.text(), /private provider details/);
+  assert.deepEqual(events, [
+    {
+      event: "generation_failed",
+      route: "/recipe",
+      stage: "provider",
+      status: 503,
+    },
+  ]);
+});
+
 test("malformed inference error bodies remain readable and do not trigger retries", async (t) => {
   let calls = 0;
   let body;
@@ -60,6 +121,21 @@ test("malformed inference error bodies remain readable and do not trigger retrie
     message: "Prøv igen senere.",
   });
   assert.equal(calls, 4);
+});
+
+test("timeouts during response decoding stay distinguishable from invalid model output", async (t) => {
+  const controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async () => ({
+    ok: true,
+    json: async () => {
+      controller.abort(new DOMException("timeout", "TimeoutError"));
+      throw new DOMException("body read aborted", "AbortError");
+    },
+  }));
+  await assert.rejects(
+    requestRecipe("https://example.test/recipe", input(), controller.signal),
+    /ikke i tide/,
+  );
 });
 
 test("request validation bounds inputs and excludes location, prices and credentials", () => {
@@ -109,6 +185,9 @@ test("the client preserves server retry deadlines even for a non-JSON rate limit
   for (const [header, milliseconds] of [
     ["90", 90000],
     ["0", 0],
+    ["nonsense", 60000],
+    ["-1", 60000],
+    ["9".repeat(40), 60000],
     [null, 60000],
   ]) {
     retry = header;
